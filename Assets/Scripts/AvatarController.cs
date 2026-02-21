@@ -11,48 +11,71 @@ public class AvatarController : MonoBehaviour
     public SkinnedMeshRenderer faceMesh;
 
     [Header("Lip Sync")]
-    [Tooltip("说话时嘴巴张开的目标权重")]
-    [Range(0f, 100f)]
-    public float mouthOpenWeight = 60f;
+    [Tooltip("说话时嘴巴张开的最大权重（0-100，建议20-35）")]
+    [Range(0f, 50f)]
+    public float mouthOpenWeight = 25f;
 
     [Tooltip("口型变化速度")]
-    public float lipSyncSpeed = 12f;
+    public float lipSyncSpeed = 8f;
 
-    // 52 ARKit blendshape 名称映射（常用的）
-    private static readonly string[] LipSyncShapes = {
-        "jawOpen", "mouthClose", "mouthFunnel", "mouthPucker",
-        "mouthLeft", "mouthRight", "mouthSmileLeft", "mouthSmileRight",
-        "mouthFrownLeft", "mouthFrownRight", "mouthUpperUpLeft",
-        "mouthUpperUpRight", "mouthLowerDownLeft", "mouthLowerDownRight"
-    };
+    [Tooltip("口型平滑速度（越大越跟手）")]
+    public float smoothSpeed = 10f;
 
     private bool _isSpeaking = false;
-    private float _currentMouthOpen = 0f;
-    private float _targetMouthOpen = 0f;
+    private float _currentJawOpen = 0f;
+    private float _currentMouthStretch = 0f;
     private float _speakTimer = 0f;
+    private float _breathTimer = 0f;
 
     void Update()
     {
         if (faceMesh == null) return;
 
+        float targetJaw = 0f;
+        float targetStretch = 0f;
+        float targetFunnel = 0f;
+
         if (_isSpeaking)
         {
-            // 模拟口型变化：用 sin 波 + 随机扰动
             _speakTimer += Time.deltaTime * lipSyncSpeed;
-            _targetMouthOpen = (Mathf.Sin(_speakTimer) * 0.5f + 0.5f) * mouthOpenWeight
-                             + Random.Range(-5f, 5f);
-            _targetMouthOpen = Mathf.Clamp(_targetMouthOpen, 0f, 100f);
+
+            // 多层 sin 波模拟自然口型，避免机械感
+            float wave1 = Mathf.Sin(_speakTimer * 1.0f) * 0.5f + 0.5f;
+            float wave2 = Mathf.Sin(_speakTimer * 2.3f) * 0.3f;
+            float wave3 = Mathf.Sin(_speakTimer * 0.7f) * 0.2f;
+
+            targetJaw = (wave1 + wave2) * mouthOpenWeight;
+            targetStretch = wave3 * mouthOpenWeight * 0.3f;
+            targetFunnel = Mathf.Abs(wave2) * mouthOpenWeight * 0.2f;
         }
         else
         {
-            _targetMouthOpen = 0f;
+            // 闭嘴时微微呼吸
+            _breathTimer += Time.deltaTime;
+            targetJaw = Mathf.Sin(_breathTimer * 0.8f) * 1.5f;
         }
 
+        // Clamp 所有值到安全范围
+        targetJaw = Mathf.Clamp(targetJaw, 0f, 35f);
+        targetStretch = Mathf.Clamp(targetStretch, -10f, 10f);
+        targetFunnel = Mathf.Clamp(targetFunnel, 0f, 15f);
+
         // 平滑过渡
-        _currentMouthOpen = Mathf.Lerp(_currentMouthOpen, _targetMouthOpen, Time.deltaTime * lipSyncSpeed);
+        _currentJawOpen = Mathf.Lerp(_currentJawOpen, targetJaw, Time.deltaTime * smoothSpeed);
+        _currentMouthStretch = Mathf.Lerp(_currentMouthStretch, targetStretch, Time.deltaTime * smoothSpeed);
 
         // 应用到 blendshape
-        SetBlendshapeByName("jawOpen", _currentMouthOpen);
+        SetBlendshapeByName("jawOpen", _currentJawOpen);
+        SetBlendshapeByName("mouthStretchLeft", Mathf.Max(0, _currentMouthStretch));
+        SetBlendshapeByName("mouthStretchRight", Mathf.Max(0, _currentMouthStretch));
+        SetBlendshapeByName("mouthFunnel", Mathf.Lerp(GetCurrentBlendshape("mouthFunnel"), targetFunnel, Time.deltaTime * smoothSpeed));
+    }
+
+    private float GetCurrentBlendshape(string name)
+    {
+        if (faceMesh == null || faceMesh.sharedMesh == null) return 0f;
+        int index = faceMesh.sharedMesh.GetBlendShapeIndex(name);
+        return index >= 0 ? faceMesh.GetBlendShapeWeight(index) : 0f;
     }
 
     /// <summary>
